@@ -109,3 +109,31 @@ python backtest/zow_backtest.py --sim-gold 12
 
 To get real gold data: in TradingView, open the chart, then use the menu next to the layout name and choose
 **Export chart data**. Or in MT5 press Ctrl+U, then Bars, XAUUSD, M1, and click Export. Then run it with `--gold`.
+
+## NQ (Nasdaq futures) results, real 1-minute data
+
+Five NinjaTrader contract files: Mar/Jun/Sep 2025 and Sep/Dec 2026. Each contract runs in order, carrying the
+balance forward. $100 start, 1% risk, 0.5 pt round-trip cost unless noted.
+
+| Timeframe | Signals | Dashboard would show | Real $100 account | Max drawdown | Profit factor |
+|---|---|---|---|---|---|
+| 1m (indicator default) | zow | **+170,389 pips** | **$0.06** | 99.9% | 0.91 |
+| 1m | ema_stack | +85,203 pips | **$1.68** | 98.5% | 0.93 |
+| 1m, **zero cost** | zow | | $10.71 | 96.7% | 0.98 |
+| 5m | zow | | $85.52 | 38% | 1.00 |
+| 5m | ema_stack | | **$164.56** | 24% | 1.07 |
+| 15m | zow / ema_stack | | $70 / $66 | 41% / 47% | 0.94 / 0.88 |
+| 5m + breakeven after TP1 | zow / ema_stack | | $70 / $97 | 46% / 37% | 0.99 / 1.01 |
+| 5m, **real MNQ contracts** (min 1 lot, $2/pt) | zow | | **$100 → $8** (trade 1 risks ~66%) | 92% | |
+| 5m, real MNQ contracts, $2,000 start | zow | | **$2,000 → $0.57** | 100% | 0.65 |
+
+- On the 1-minute chart, which is the timeframe the indicator was shown on, the signals lose **even with zero cost**.
+- The only positive result, ema_stack on 5m, isn't statistically meaningful: t-stat 1.26 over 1,649 trades
+  (you'd want 2+), and it's the best of about 10 variants tried. Most of the gain came from 2 of the 5 contracts.
+- With $100 you can't trade NQ or MNQ safely at all. One MNQ contract with a 1.91×ATR stop risks $50–120.
+
+Run it (files in contract order):
+```
+python backtest/zow_backtest.py --file NQ_03-25.Last.txt NQ_06-25.Last.txt NQ_09-25.Last.txt NQ_09-26.Last.txt NQ_12-26.Last.txt --cost 0.5
+# add: --resample 5min | --breakeven | --contract 2 --min-lot 1 --cost 0.9 (real MNQ)
+```

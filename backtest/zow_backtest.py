@@ -287,7 +287,14 @@ def claimed_pips(df, buy, sell, atr, cfg):
 
 # ------------------------------------------------------------------ data
 
-def load_csv(path):
+def load_csv(path, resample=None):
+    with open(path) as fh:
+        first = fh.readline()
+    if first[:8].isdigit() and ";" in first:   # NinjaTrader export: yyyyMMdd HHmmss;o;h;l;c;v
+        df = pd.read_csv(path, sep=";", header=None, names=["dt", "open", "high", "low", "close", "volume"])
+        df.index = pd.to_datetime(df["dt"], format="%Y%m%d %H%M%S")
+        df = df[["open", "high", "low", "close"]].astype(float).sort_index()
+        return _resample(df, resample)
     df = pd.read_csv(path, sep=None, engine="python")
     df.columns = [c.strip().lower().strip("<>") for c in df.columns]
     if "datetime" not in df.columns:
@@ -301,7 +308,14 @@ def load_csv(path):
     df["datetime"] = pd.to_datetime(dt, unit="s") if pd.api.types.is_numeric_dtype(dt) else pd.to_datetime(dt)
     df = df.set_index("datetime").sort_index()
     df = df[["open", "high", "low", "close"]].astype(float)
-    return df[(df["high"] > df["low"]) | (df.index == df.index[-1])]  # drop flat filler bars
+    df = df[(df["high"] > df["low"]) | (df.index == df.index[-1])]  # drop flat filler bars
+    return _resample(df, resample)
+
+
+def _resample(df, rule):
+    if not rule:
+        return df
+    return df.resample(rule).agg({"open": "first", "high": "max", "low": "min", "close": "last"}).dropna()
 
 
 def sim_gold(months, seed=0, start=3600.0, vol=0.20, sub=4):
@@ -347,7 +361,7 @@ def summarize(name, df, res, cfg, claimed):
     days = max((df.index[-1] - df.index[0]).days, 1) if isinstance(df.index, pd.DatetimeIndex) else None
     print(f"\n=== {name} ===")
     if days:
-        print(f"period                 : {df.index[0].date()} -> {df.index[-1].date()} ({days} days, {len(df):,} bars)")
+        print(f"period                 : {df.index[0].date()} -> {df.index[-1].date()} ({days} days, {len(res.equity):,} bars)")
     print(f"trades                 : {len(t):,}   (BUY {sum(t.dir == 'BUY')}, SELL {sum(t.dir == 'SELL')})")
     print(f"reached TP1 / TP2 / TP3: {(tp >= 1).mean():.1%} / {(tp >= 2).mean():.1%} / {(tp >= 3).mean():.1%}")
     print("exits                  : " + ", ".join(f"{k} {v}" for k, v in exits.items()))
@@ -381,7 +395,11 @@ def plot_equity(curves, path, title):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--file")
+    ap.add_argument("--file", nargs="+", help="one or more files; several files are run in order, "
+                    "carrying the account balance forward (e.g. consecutive futures contracts)")
+    ap.add_argument("--resample", help="e.g. 5min, 15min")
+    ap.add_argument("--contract", type=float, help="$ per 1.0 price move per lot (NQ 20, MNQ 2)")
+    ap.add_argument("--min-lot", type=float, help="smallest tradable size (futures 1)")
     ap.add_argument("--sim-gold", type=int, default=0, help="simulate N months of 1-minute gold")
     ap.add_argument("--gold", action="store_true", help="CSV is XAUUSD: 100 oz lots, 0.01 min lot, 0.1 pip")
     ap.add_argument("--mode", choices=["zow", "ema_stack", "both"], default="both")
@@ -397,7 +415,7 @@ def main():
         datasets = [(f"sim gold month {i + 1}", d) for i, d in enumerate(sim_gold(a.sim_gold, a.seed))]
         gold = True
     elif a.file:
-        datasets = [(a.file, load_csv(a.file))]
+        datasets = [(f.split("/")[-1], load_csv(f, a.resample)) for f in a.file]
         gold = a.gold
     else:
         ap.error("give --file or --sim-gold")
@@ -408,11 +426,36 @@ def main():
     else:  # index data: fractional CFD-style sizing so we measure the signal's edge, not lot limits
         cfg = Config(start=a.start, risk=a.risk, cost=0.0 if a.cost is None else a.cost,
                      contract=1, min_lot=0, max_lots=1e9, pip=1.0, breakeven=a.breakeven)
+    if a.contract:
+        cfg.contract = a.contract
+    if a.min_lot is not None:
+        cfg.min_lot = a.min_lot
+        cfg.max_lots = 1e9 if a.min_lot == 0 else 100
 
     modes = ["zow", "ema_stack"] if a.mode == "both" else [a.mode]
     rows, curves = [], []
     for mode in modes:
-        if len(datasets) == 1:
+        if a.file and len(datasets) > 1:
+            eq0, all_eq, all_tr, cw, cl, drops = cfg.start, [], [], 0.0, 0.0, 0
+            for name, df in datasets:
+                c2 = Config(**{**cfg.__dict__, "start": eq0})
+                ind = indicators(df)
+                b, s = signals(df, ind, mode)
+                res = run(df, b, s, ind["atr"], c2)
+                w, lo = claimed_pips(df, b, s, ind["atr"], c2)
+                cw, cl, drops = cw + w, cl + lo, drops + res.dropped_reversals
+                end = res.equity[-1] if res.equity else eq0
+                print(f"  {mode:9s} {name:28s} {df.index[0].date()} -> {df.index[-1].date()}  "
+                      f"trades {len(res.trades):5d}  ${eq0:,.2f} -> ${end:,.2f}")
+                all_eq += res.equity
+                all_tr += res.trades
+                eq0 = end
+            combo = Result(trades=all_tr, equity=all_eq, dropped_reversals=drops)
+            span = pd.DatetimeIndex([datasets[0][1].index[0], datasets[-1][1].index[-1]])
+            rows.append(summarize(f"{mode} | {len(datasets)} files chained", pd.DataFrame(index=span),
+                                  combo, cfg, (cw, cl)))
+            curves.append((mode, all_eq))
+        elif len(datasets) == 1:
             name, df = datasets[0]
             ind = indicators(df)
             b, s = signals(df, ind, mode)
