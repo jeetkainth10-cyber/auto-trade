@@ -67,3 +67,45 @@ lot sizes make you go broke fast, small ones make you go broke slowly through th
 - Don't send money to anyone who says they will "manage" your account or sells a "guaranteed" bot.
 - In India, RBI says trading forex or gold CFDs on offshore platforms isn't permitted under FEMA.
   Check RBI's Alert List before using any broker.
+
+---
+
+# Zow ScalPro AI V1.3 backtest (`zow_backtest.py`)
+
+This is a line-by-line Python port of the TradingView indicator: same EMA 10/20/50, RSI/ADX/ATR(8),
+filtered cross plus continuation signals, SL = 1.91×ATR, TP1/TP2/TP3 = 1.0R/1.8R/2.8R, and SL checked first
+when a bar touches both SL and a TP. It also tests the "all EMAs stacked in one direction" entry (`ema_stack`).
+
+Real accounting: $100 start, 1% risk per trade, the position split into thirds (one closed at each TP),
+spread charged on every trade, and an open trade closed when the opposite signal arrives.
+
+## Results
+
+| Data | Signals | Dashboard would show | Real $100 account | Max drawdown |
+|---|---|---|---|---|
+| Nifty 5m, 3 yrs (real), 1 pt cost | zow | **+53,404 pips** | **$153** | 43% |
+| Nifty 5m, 3 yrs (real), 1 pt cost | ema_stack | +26,903 pips | **$95** | 35% |
+| BankNifty 5m, 3 yrs (real), 3 pt cost | zow | **+136,659 pips** | **$43** | 61% |
+| BankNifty 5m, 3 yrs (real), 3 pt cost | ema_stack | +81,723 pips | $113 | 40% |
+| Gold 1m, simulated random, 12 months | zow | **+20,088 pips/month** | **≈$1** each month | ~99% |
+
+- **The dashboard always shows big positive pips, even on pure random data.** It gives credit for every
+  TP level as if the full position were still open. It counts nothing when a trade is reversed (about 1 in 4
+  trades). It ignores spread. Those "Day Win" numbers aren't money.
+- Real edge: TP1 is reached about 47% of the time, and profit factor is 0.94–1.05. That's a coin flip.
+- **The EMA-stack entry didn't help.** It scored better than zow on BankNifty and worse on Nifty, and both
+  were near zero overall.
+- **Gold with $100:** the smallest lot (0.01) already risks 2–3% per trade, and 0.01 can't be split into three,
+  so everything closes at TP1. The $0.20 spread costs about 0.08R per trade, roughly 20 times a day on the 1-minute chart.
+
+## Run it
+
+```
+python backtest/zow_backtest.py --file nifty50_5m.csv --cost 1.0
+python backtest/zow_backtest.py --file nifty50_5m.csv --cost 1.0 --breakeven --risk 0.02
+python backtest/zow_backtest.py --file XAUUSD_M1.csv --gold          # real gold export
+python backtest/zow_backtest.py --sim-gold 12
+```
+
+To get real gold data: in TradingView, open the chart, then use the menu next to the layout name and choose
+**Export chart data**. Or in MT5 press Ctrl+U, then Bars, XAUUSD, M1, and click Export. Then run it with `--gold`.
