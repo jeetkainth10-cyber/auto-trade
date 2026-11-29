@@ -137,3 +137,15 @@ Run it (files in contract order):
 python backtest/zow_backtest.py --file NQ_03-25.Last.txt NQ_06-25.Last.txt NQ_09-25.Last.txt NQ_09-26.Last.txt NQ_12-26.Last.txt --cost 0.5
 # add: --resample 5min | --breakeven | --contract 2 --min-lot 1 --cost 0.9 (real MNQ)
 ```
+
+### Same NQ test with $1,000
+
+| Setup | Result | Actual risk per trade |
+|---|---|---|
+| 5m, ema_stack, fractional size (like a NAS100 CFD with small lots) | **$1,000 → $1,646** (+64.6%, worst drop 24%) | 1% |
+| 5m, zow, fractional size | $1,000 → $855 (−14.5%) | 1% |
+| 5m, real MNQ (1 contract minimum), zow / ema_stack | **$1,000 → $0.91 / $14.77**, wiped out in the first contract (about 65 trades) | 11–16% |
+| 1m, real MNQ, zow / ema_stack | **$1,000 → $5.48 / $1.61** | 4–6% |
+
+With fractional sizing, the percentages are identical to the $100 test. With real MNQ, $1,000 is still too small:
+one contract with a 1.91×ATR stop risks $40–160, and a single contract can't be split for TP2/TP3.
